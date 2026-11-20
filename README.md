@@ -182,9 +182,116 @@ messagerie, migrations non destructives et non-régression.
 - **Migrations** : les migrations EF Core sont spécifiques au provider ; les migrations actuelles ciblent SQLite. Lors d’une migration réelle vers PostgreSQL, il faudra générer/appliquer un jeu de migrations PostgreSQL (ex. `dotnet ef migrations add InitialPostgres -p backend/OrgChat.Infrastructure -s backend/OrgChat.Server`) sur une base PostgreSQL, puis migrer les données depuis `OrgChat.db` si nécessaire (ETL/outils comme `pgloader`).
 - **Sauvegarde PostgreSQL** : script préparé `backend/scripts/backup-database-postgresql.ps1` (via `pg_dump`). Pour de fortes charges/concurrences ou un déploiement distribué, PostgreSQL est recommandé.
 
+## Déploiement Docker (LAN/VPN, multi-machines)
+
+Le projet inclut un déploiement conteneurisé du **serveur + PostgreSQL** (recommandé pour plusieurs utilisateurs/machines simultanés). Le client WinForms reste une application Windows native distribuée séparément.
+
+**Fichiers fournis** : `docker-compose.yml`, `backend/OrgChat.Server/Dockerfile`, `.env.example`, `.dockerignore`.
+
+1. **Configurer les variables (sans exposer de secrets)** :
+   - Copier `.env.example` vers `.env` (non commité, ignoré par `.gitignore`) et renseigner des valeurs fortes :
+     - `POSTGRES_PASSWORD=<secret>`
+     - `JWT_KEY=<secret-long-min-32-caractères>`
+     - `PUBLIC_BASE_URL=http://<IP-hôte>:5000` (optionnel, liens d’activation)
+2. **Démarrer** :
+   ```powershell
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs -f server
+   ```
+3. **Accès réseau** : le serveur écoute sur `http://0.0.0.0:5000` (port `5000` publié). Les clients (même LAN/VPN) se connectent à `http://<IP-de-l-hôte-Docker>:5000`. Ouvrir le port **5000/TCP** en entrée sur le pare-feu de l’hôte.
+4. **Persistance** : volumes `pgdata` (base PostgreSQL) et `uploads` (pièces jointes), plus `pgadmin` si l’interface de consultation est utilisée. `docker compose down` conserve les volumes.
+5. **Compte initial** : `superAdmin` / `superadmin123!` garanti au démarrage (à gérer selon la politique de sécurité de l’organisation).
+
+**Remarques** : PostgreSQL est utilisé pour la concurrence multi-utilisateurs. Pour un déploiement PostgreSQL initial, le schéma est créé au démarrage via `EnsureCreatedAsync()` (les migrations versionnées actuelles ciblent SQLite) ; une évolution durable nécessitera un jeu de migrations EF Core dédié à PostgreSQL. Ne pas exposer PostgreSQL inutilement ; hors réseau de confiance, placer un reverse proxy **HTTPS** devant le serveur.
+
+### Consulter la base depuis un navigateur (pgAdmin intégré, recommandé)
+
+Une interface web **pgAdmin** est fournie dans `docker-compose.yml` (service `pgadmin`, profil `tools`, donc **non démarré** par défaut). Elle rejoint le réseau interne et se connecte à `db:5432` : le port PostgreSQL reste **non exposé**.
+
+1. Renseigner dans `.env` (valeurs fortes, non commitées) :
+   ```ini
+   PGADMIN_EMAIL=pgadmin4@pgadmin.org   # domaine valide obligatoire (.local refusé) ; identifiant de connexion pgAdmin
+   PGADMIN_PASSWORD=<secret-admin-pgadmin>
+   PGADMIN_PORT=5050
+   ```
+2. Démarrer l’interface :
+   ```powershell
+   docker compose --profile tools up -d pgadmin
+   docker compose ps
+   ```
+3. Ouvrir `http://localhost:5050` **sur le serveur uniquement** : la publication est limitée à la boucle locale (`127.0.0.1:5050:80`), donc l’interface n’est **pas** joignable depuis les autres postes du réseau.
+4. Se connecter avec `PGADMIN_EMAIL` / `PGADMIN_PASSWORD`. Le serveur **« OrgChat (PostgreSQL) »** est déjà enregistré (`deploy/pgadmin/servers.json`, hôte `db`, base `orgchat`, utilisateur `orgchat`) ; le mot de passe demandé à la connexion est celui de `POSTGRES_PASSWORD` (`.env`). Il n’est jamais stocké dans le dépôt.
+5. Naviguer dans `Servers → OrgChat (PostgreSQL) → Databases → orgchat → Schemas → public → Tables`, puis clic droit sur une table → **View/Edit Data**.
+
+Pour arrêter l’interface sans toucher au serveur : `docker compose --profile tools stop pgadmin`. Le volume `pgadmin` conserve la configuration. L’accès est volontairement limité au serveur (`127.0.0.1:5050`) : pgAdmin donne accès à toutes les données, sans le RBAC OrgChat. Pour un accès distant exceptionnel, passer par un tunnel SSH plutôt que d’exposer le port.
+
+### Consulter la base en ligne de commande (`psql`)
+
+Aucune installation n’est nécessaire sur l’hôte : `psql` est déjà présent dans l’image PostgreSQL. Le port `5432` n’est **pas** publié sur l’hôte par défaut (seul le serveur applicatif, via l’API, accède à la base).
+
+```powershell
+# Session interactive psql dans le conteneur
+docker exec -it orgchat-db psql -U orgchat -d orgchat
+```
+
+Commandes utiles dans `psql` (les identifiants contenant des majuscules doivent être entre guillemets) :
+
+```sql
+\dt                      -- liste des tables
+\d "Users"               -- structure d’une table
+SELECT "Username", "DisplayName", "IsActive" FROM "Users" ORDER BY "Id";
+SELECT COUNT(*) FROM "Messages";
+\q                       -- quitter
+```
+
+Sans session interactive (en PowerShell, l’envoi du SQL par l’entrée standard évite les problèmes d’échappement des guillemets) :
+
+```powershell
+'SELECT COUNT(*) AS users FROM "Users";' | docker exec -i orgchat-db psql -U orgchat -d orgchat
+```
+
+Variante avec Compose (même conteneur, désigné par le service `db`) : `docker compose exec db psql -U orgchat -d orgchat`.
+
+**Client graphique (DBeaver, pgAdmin…)** : PostgreSQL n’étant pas exposé, publier temporairement le port sur la boucle locale, puis redémarrer le service `db` (`docker compose up -d db`) :
+
+```yaml
+# docker-compose.yml (uniquement si nécessaire, à retirer ensuite)
+services:
+  db:
+    ports:
+      - "127.0.0.1:5433:5432"   # 5433 côté hôte si 5432 est déjà utilisé
+```
+
+Connexion : hôte `localhost`, port `5433`, base `orgchat`, utilisateur `orgchat`, mot de passe = valeur de `POSTGRES_PASSWORD` dans `.env` (ne jamais la communiquer ni la commiter). Ne pas exposer `5432` sur `0.0.0.0` sur un réseau non maîtrisé.
+
+**Sauvegarde / export** (éviter la redirection `>` de PowerShell qui écrit en UTF‑16 et corrompt le dump) :
+
+```powershell
+docker exec orgchat-db pg_dump -U orgchat -d orgchat -Fc -f /tmp/orgchat.dump
+docker cp orgchat-db:/tmp/orgchat.dump .\orgchat.dump
+```
+
+Les données persistent dans le volume `orgchat_pgdata` ; `docker compose down` ne le supprime pas (`-v` le supprimerait).
+
+## Distribution du client sans dépendances (utilisateurs finaux)
+
+Pour que les utilisateurs n’aient **aucune dépendance à installer** (pas de .NET Runtime), publier le client WinForms en **self-contained** puis distribuer l’exécutable :
+
+```powershell
+dotnet publish .\frontend\OrgChat.Client\OrgChat.Client.csproj `
+  -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
+  -o .\publish\OrgChat.Client
+```
+
+- Distribuer **`OrgChat.Client.exe`** (contenu de `publish/OrgChat.Client/`) aux postes Windows x64 ; le fichier `.pdb` n’est pas requis pour l’exécution.
+- L’utilisateur lance `OrgChat.Client.exe`, renseigne l’adresse du serveur (`http://<IP-serveur>:5000`) dans le champ **Serveur** et se connecte. Le navigateur ne remplace pas le client (le serveur expose une API/SignalR).
+- Adapter `-r` si nécessaire (`win-x86`, `win-arm64`). Pour de fortes charges/concurrences, privilégier le serveur avec PostgreSQL (Docker ou installation dédiée).
+
 ## Documentation
 
 - [DOCUMENTATION_TECHNIQUE.md](DOCUMENTATION_TECHNIQUE.md) — architecture, modèle de données,
   migrations, API REST, RBAC, supervision, audit, configuration, tests et déploiement.
 - [frontend/README.md](frontend/README.md) — guide du client Windows.
 - [requirement.txt](requirement.txt) — dépendances SDK/NuGet et outils.
+- `.env.example` — modèle de configuration Docker (à copier en `.env`, secrets non commités).

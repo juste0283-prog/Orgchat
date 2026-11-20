@@ -82,10 +82,19 @@ using (var scope = app.Services.CreateScope())
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     if (dbContext.Database.IsRelational())
     {
-        if (!isPostgreSql)
+        if (isPostgreSql)
+        {
+            // Préparation PostgreSQL : les migrations versionnées ciblent SQLite.
+            // Pour un déploiement PostgreSQL initial (base vide), on crée le schéma
+            // à partir du modèle. Pour une évolution avec migrations PostgreSQL
+            // dédiées, remplacer par Database.MigrateAsync().
+            await dbContext.Database.EnsureCreatedAsync();
+        }
+        else
+        {
             DatabaseBackup.CreateBeforeMigration(connectionString);
-
-        await dbContext.Database.MigrateAsync();
+            await dbContext.Database.MigrateAsync();
+        }
     }
     else
     {

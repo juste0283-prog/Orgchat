@@ -38,6 +38,13 @@ logs/
 # Secrets locaux
 appsettings.Development.json
 secrets.json
+.env
+.env.*
+!.env.example
 
 # Pièces jointes stockées par le serveur
 /backend/OrgChat.Server/uploads/
+publish/
+bin/
+obj/
+.vs/

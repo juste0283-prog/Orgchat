@@ -48,11 +48,21 @@ dotnet build .\OrgChat.Client.sln
 dotnet run --project .\OrgChat.Client\OrgChat.Client.csproj
 ```
 
-L'exécutable généré se trouve dans :
+L'exécutable généré (build Debug) se trouve dans :
 
 ```text
 frontend\OrgChat.Client\bin\Debug\net10.0-windows\OrgChat.Client.exe
 ```
+
+### Distribution sans dépendances (utilisateurs finaux)
+
+Pour que les utilisateurs n’aient pas à installer le runtime .NET, publier le client en **self-contained** :
+
+```powershell
+dotnet publish .\frontend\OrgChat.Client\OrgChat.Client.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o .\publish\OrgChat.Client
+```
+
+Distribuer **`OrgChat.Client.exe`** (dossier `publish/OrgChat.Client/`) ; le `.pdb` n’est pas requis. L’utilisateur lance l’exécutable et renseigne l’URL du serveur dans le champ **Serveur** (`http://localhost:5000` en local, ou `http://<IP-serveur>:5000` sur le réseau/VPN). L’ouverture de l’URL dans un navigateur ne lance pas le client (le serveur expose une API/SignalR).
 
 ---
 

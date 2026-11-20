@@ -11,6 +11,8 @@ windows-version==Windows 10/11 (x64)
 # Client desktop uniquement (WinForms) ; le serveur peut tourner en headless (LAN/VPN).
 # Base de données (actuelle) : SQLite (fichier OrgChat.db, migration automatique au démarrage).
 # Préparation migration future : PostgreSQL (provider Npgsql référencé, configuration via DatabaseProvider).
+# Optionnel (déploiement conteneurisé serveur + PostgreSQL) : Docker / Docker Compose (voir docker-compose.yml, .env.example).
+# Optionnel (consultation de la base depuis un navigateur) : service pgAdmin conteneurisé (profil "tools", port 5050).
 
 # =====================================================
 # OUTILS GLOBAUX (dotnet-tools)

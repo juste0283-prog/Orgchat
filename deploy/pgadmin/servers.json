@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "OrgChat (PostgreSQL)",
+      "Group": "Servers",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "orgchat",
+      "Username": "orgchat",
+      "SSLMode": "prefer",
+      "Comment": "Base OrgChat du conteneur orgchat-db. Le mot de passe (POSTGRES_PASSWORD) est demandé à la connexion et n'est pas stocké dans ce fichier."
+    }
+  }
+}

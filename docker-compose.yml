@@ -1,0 +1,63 @@
+﻿services:
+  db:
+    image: postgres:16
+    container_name: orgchat-db
+    environment:
+      POSTGRES_DB: orgchat
+      POSTGRES_USER: orgchat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orgchat -d orgchat"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      dockerfile: backend/OrgChat.Server/Dockerfile
+    container_name: orgchat-server
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:5000
+      DatabaseProvider: PostgreSQL
+      ConnectionStrings__PostgreSQL: Host=db;Port=5432;Database=orgchat;Username=orgchat;Password=${POSTGRES_PASSWORD:-change-me}
+      JwtSettings__Key: ${JWT_KEY:-dev-only-change-me-with-a-long-random-secret-key-32chars}
+      OrgChat__PublicBaseUrl: ${PUBLIC_BASE_URL:-}
+    ports:
+      - "5000:5000"
+    volumes:
+      - uploads:/app/uploads
+    restart: unless-stopped
+
+  # Interface web de consultation de la base (optionnelle, non demarree par defaut).
+  # Demarrage : docker compose --profile tools up -d pgadmin
+  # Acces local uniquement : http://localhost:5050  (compte : PGADMIN_EMAIL / PGADMIN_PASSWORD du .env)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: orgchat-pgadmin
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-pgadmin4@pgadmin.org}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-change-me}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+      - ./deploy/pgadmin/servers.json:/pgadmin4/servers.json:ro
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  uploads:
+  pgadmin:
