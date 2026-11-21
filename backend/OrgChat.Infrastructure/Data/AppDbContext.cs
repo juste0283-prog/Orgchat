@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using OrgChat.Core.Entities;
 
 namespace OrgChat.Infrastructure.Data;
@@ -8,6 +9,14 @@ public class AppDbContext : DbContext
     public AppDbContext(DbContextOptions<AppDbContext> options)
         : base(options)
     {
+    }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        // Le snapshot de migrations est celui de PostgreSQL (provider de reference).
+        // SQLite applique le meme schema (types acceptes par son typage dynamique) :
+        // EF 9+ signalerait sinon un "pending model change" propre au provider.
+        optionsBuilder.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
     }
 
     public DbSet<User> Users { get; set; }

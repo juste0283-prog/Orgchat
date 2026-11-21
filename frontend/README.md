@@ -19,6 +19,9 @@ configurable (Sombre, Clair, Océan, Améthyste) et des composants personnalisé
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) (ou Visual Studio avec la charge de
   travail « Développement desktop .NET »)
 - Le serveur OrgChat démarré et accessible
+- **Runtime WebView2 Evergreen** (appels audio). Il est déjà installé avec Microsoft Edge
+  sur Windows 10/11 ; sinon, utilisez l'installateur autonome Microsoft (hors ligne possible,
+  aucune connexion Internet n'est requise en fonctionnement).
 
 ## Lancement du serveur
 
@@ -129,7 +132,8 @@ l'interface sans perdre l'authentification ni la conversation affichée.
 - Activation de compte par lien sécurisé (jeton à usage unique) ou mot de passe direct
 - Session persistante : jeton et URL serveur stockés dans
   `%LOCALAPPDATA%\OrgChat\session.dat`, chiffrés avec **DPAPI**
-- Restauration automatique de la session au démarrage via `GET /api/users/me`
+- **Authentification explicite à chaque lancement** : aucune session n'est restaurée
+  automatiquement ; l'utilisateur ressaisit ses identifiants à chaque démarrage
 - Session supprimée si le jeton est invalide ou le compte désactivé/suspendu/supprimé
 - Déconnexion : efface la session et réaffiche l'écran de connexion
 
@@ -175,6 +179,19 @@ l'interface sans perdre l'authentification ni la conversation affichée.
   (limite serveur 20 Mo, extensions exécutables refusées)
 - Indicateur de saisie et présence en ligne/hors ligne
 - Recherche globale de messages (`Entrée` dans la barre de recherche)
+
+### Appels audio
+
+- Bouton 📞 dans l'en-tête d'une **conversation privée** (deux participants)
+- **WebRTC pair à pair** dans un `WebView2` embarqué : capture du micro,
+  négociation SDP et échange de candidats ICE relayés par SignalR
+- Le serveur ne relaie que la signalisation : **aucun flux média ne transite ni n'est stocké**
+- Fenêtre d'appel entrant avec **Accepter / Refuser**, sonnerie système
+- Contrôles : micro on/off, raccrocher (`Échap` ferme l'appel), minuterie de communication
+- Fin propre à la fermeture de la fenêtre, au raccrochage du pair ou à la déconnexion
+- Aucune ressource externe : la page d'appel est embarquée et servie en local
+  (`https://orgchat.call/call.html` via le mappage d'hôte WebView2)
+- Fonctionne sur LAN/VPN sans Internet (candidats hôte, pas de STUN/TURN)
 
 ### Notifications et non-lus
 
@@ -222,7 +239,8 @@ frontend/
     ├── Configuration/
     │   └── ClientOptions.cs             # Chargement appsettings + ORGCHAT_BASEURL
     ├── Models/
-    │   └── Dtos.cs                      # DTO alignés sur les contrats du backend
+    │   ├── Dtos.cs                      # DTO alignés sur les contrats du backend
+    │   └── CallDtos.cs                  # Métadonnées d'appel et signalisation WebRTC
     ├── Services/
     │   ├── ApiClient.cs                 # Tous les appels REST
     │   ├── ApiException.cs              # Erreurs HTTP normalisées
@@ -244,7 +262,10 @@ frontend/
     │   ├── ProfileForm.cs               # Édition du profil
     │   ├── ChangePasswordForm.cs        # Mot de passe personnel/admin
     │   ├── CreateUserForm.cs            # Création de compte admin
-    │   └── UsersForm.cs                 # Annuaire et administration
+    │   ├── UsersForm.cs                 # Annuaire et administration
+    │   ├── CallForm.cs                  # Fenêtre d'appel audio WebRTC (WebView2)
+    │   ├── CallPage.cs                  # Page HTML/JS embarquée (getUserMedia, RTCPeerConnection)
+    │   └── IncomingCallForm.cs          # Appel entrant : accepter / refuser
     └── UI/
         ├── ThemeManager.cs              # Définitions des thèmes et thème actif
         ├── Palette.cs                   # Façade vers le thème courant
@@ -267,9 +288,16 @@ frontend/
 - Les erreurs HTTP sont converties en `ApiException` avec le message renvoyé par le serveur.
 - `WFO1000` est désactivé (`NoWarn`) car les contrôles sont créés par code.
 - Le client ne référence pas le projet `backend/` ; il communique uniquement par HTTP et WebSocket.
+- Aucun secret n'est conservé dans le client : le jeton de session reste en mémoire et n'est ni documenté ni écrit dans un fichier.
+- Les appels audio utilisent un `WebView2` (paquet `Microsoft.Web.WebView2`) : la page
+  HTML/JS embarquée capture le micro et négocie WebRTC ; le C# ne transporte que la
+  signalisation. Aucun flux ni enregistrement n'est conservé côté serveur.
 
 ## Limites connues
 
 - Application Windows uniquement (Windows Forms).
 - Pas de cache hors ligne : l'historique nécessite une connexion au serveur.
 - Les notifications push hors LAN/VPN ne sont pas prises en charge.
+- Appels audio limités aux conversations privées à deux participants (pas d'appel de groupe,
+  pas d'enregistrement). Sur un réseau à NAT symétrique, un serveur TURN serait nécessaire
+  (non fourni ; inutile en LAN/VPN).

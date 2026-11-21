@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using OrgChat.Core.Contracts.Calls;
 using OrgChat.Core.Contracts.Conversations;
 using OrgChat.Core.Contracts.Messages;
 using OrgChat.Core.Contracts.Realtime;
@@ -18,11 +19,16 @@ public class ChatHub : Hub
 
     private readonly MessageService _messageService;
     private readonly ConversationService _conversationService;
+    private readonly CallService _callService;
 
-    public ChatHub(MessageService messageService, ConversationService conversationService)
+    public ChatHub(
+        MessageService messageService,
+        ConversationService conversationService,
+        CallService callService)
     {
         _messageService = messageService;
         _conversationService = conversationService;
+        _callService = callService;
     }
 
     public static string UserGroup(int userId) => $"user-{userId}";
@@ -102,6 +108,22 @@ public class ChatHub : Hub
                     Username = GetUsername(),
                     IsOnline = false
                 });
+
+                // Ferme les appels restés ouverts (fermeture du client, perte réseau)
+                // et prévient les pairs, sans bloquer la déconnexion.
+                try
+                {
+                    var endedCalls = await _callService.EndActiveCallsForUserAsync(userId);
+                    foreach (var call in endedCalls)
+                    {
+                        var peerId = call.InitiatorId == userId ? call.CalleeId : call.InitiatorId;
+                        await Clients.Group(UserGroup(peerId)).SendAsync("CallEnded", call);
+                    }
+                }
+                catch
+                {
+                    // La base ou le hub a pu devenir indisponible : la déconnexion prime.
+                }
             }
         }
 
@@ -191,8 +213,65 @@ public class ChatHub : Hub
         return await _messageService.GetMessagesAsync(conversationId, userId, page, pageSize);
     }
 
-    private async Task BroadcastTypingAsync(int conversationId, bool isTyping)
+    // ---------------------------------------------------------------------
+    // Appels audio 1:1 (signalisation WebRTC relayée par le hub)
+    // ---------------------------------------------------------------------
+
+    /// <summary>Démarre un appel audio et sonne le destinataire.</summary>
+    public async Task<CallDto> StartCall(int conversationId)
     {
+        var userId = GetCurrentUserId();
+        var call = await _callService.StartAsync(conversationId, userId, id => UserConnections.ContainsKey(id));
+
+        await Clients.Group(UserGroup(call.CalleeId)).SendAsync("IncomingCall", call);
+        return call;
+    }
+
+    public async Task AcceptCall(int callId)
+    {
+        var userId = GetCurrentUserId();
+        var call = await _callService.AcceptAsync(callId, userId);
+
+        await Clients.Group(UserGroup(call.InitiatorId)).SendAsync("CallAccepted", call);
+    }
+
+    public async Task RejectCall(int callId)
+    {
+        var userId = GetCurrentUserId();
+        var call = await _callService.RejectAsync(callId, userId);
+
+        await Clients.Group(UserGroup(call.InitiatorId)).SendAsync("CallRejected", call);
+    }
+
+    public async Task EndCall(int callId)
+    {
+        var userId = GetCurrentUserId();
+        var call = await _callService.EndAsync(callId, userId);
+
+        var peerId = userId == call.InitiatorId ? call.CalleeId : call.InitiatorId;
+        await Clients.Group(UserGroup(peerId)).SendAsync("CallEnded", call);
+    }
+
+    /// <summary>
+    /// Relaie un message de signalisation WebRTC (offre/réponse SDP, candidat
+    /// ICE) vers l'autre participant. Le serveur ne conserve ni n'inspecte le
+    /// contenu média.
+    /// </summary>
+    public async Task SendCallSignal(int callId, string type, string payload)
+    {
+        var userId = GetCurrentUserId();
+        var peerId = await _callService.GetPeerUserIdAsync(callId, userId);
+
+        await Clients.Group(UserGroup(peerId)).SendAsync("CallSignal", new CallSignalDto
+        {
+            CallId = callId,
+            FromUserId = userId,
+            Type = type,
+            Payload = payload
+        });
+    }
+
+    private async Task BroadcastTypingAsync(int conversationId, bool isTyping)    {
         var userId = GetCurrentUserId();
         if (userId <= 0 || !await _conversationService.IsParticipantAsync(conversationId, userId))
             return;

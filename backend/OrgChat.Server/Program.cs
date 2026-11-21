@@ -24,7 +24,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     {
         var pgConnectionString = builder.Configuration.GetConnectionString("PostgreSQL")
             ?? builder.Configuration.GetConnectionString("DefaultConnection")
-            ?? "Host=localhost;Port=5432;Database=orgchat;Username=postgres;Password=postgres";
+            ?? "Host=localhost;Port=5432;Database=orgchat;Username=orgchat";
         options.UseNpgsql(pgConnectionString);
     }
     else
@@ -38,7 +38,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     {
         var key = builder.Configuration["JwtSettings:Key"];
         if (string.IsNullOrWhiteSpace(key))
+        {
+            // Aucune clé de repli hors développement/tests : refuse de démarrer avec
+            // une clé publique connue. En production, définir JwtSettings__Key.
+            if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Test"))
+                throw new InvalidOperationException(
+                    "JwtSettings:Key est obligatoire : définissez la variable d'environnement JwtSettings__Key (secret d'au moins 32 caractères).");
+
             key = "dev-only-jwt-key-change-me-minimum-32-characters!";
+        }
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -70,6 +78,7 @@ builder.Services.AddScoped<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<ConversationService>();
 builder.Services.AddScoped<MessageService>();
+builder.Services.AddScoped<CallService>();
 builder.Services.AddScoped<AttachmentService>();
 
 if (!builder.Environment.IsEnvironment("Test"))

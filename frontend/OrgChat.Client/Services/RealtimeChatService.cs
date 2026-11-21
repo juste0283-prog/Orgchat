@@ -49,6 +49,16 @@ public sealed class RealtimeChatService : IAsyncDisposable
 
     public event Action<NotificationDto>? NotificationReceived;
 
+    public event Action<CallDto>? IncomingCall;
+
+    public event Action<CallDto>? CallAccepted;
+
+    public event Action<CallDto>? CallRejected;
+
+    public event Action<CallDto>? CallEnded;
+
+    public event Action<CallSignalDto>? CallSignalReceived;
+
     public event Action<RealtimeState, string?>? StateChanged;
 
     public event Func<Task>? Reconnected;
@@ -183,8 +193,7 @@ public sealed class RealtimeChatService : IAsyncDisposable
         }
     }
 
-    public async Task SetTypingAsync(int conversationId, bool isTyping, CancellationToken ct = default)
-    {
+    public async Task SetTypingAsync(int conversationId, bool isTyping, CancellationToken ct = default)    {
         if (_connection is not { State: HubConnectionState.Connected })
             return;
 
@@ -197,6 +206,57 @@ public sealed class RealtimeChatService : IAsyncDisposable
         {
             // L'indicateur de saisie est best-effort.
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Appels audio (signalisation relayée par le hub)
+    // -----------------------------------------------------------------
+
+    public async Task<CallDto> StartCallAsync(int conversationId, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        return await _connection!.InvokeAsync<CallDto>("StartCall", conversationId, ct);
+    }
+
+    public async Task AcceptCallAsync(int callId, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        await _connection!.InvokeAsync("AcceptCall", callId, ct);
+    }
+
+    public async Task RejectCallAsync(int callId, CancellationToken ct = default)
+    {
+        EnsureConnected();
+        await _connection!.InvokeAsync("RejectCall", callId, ct);
+    }
+
+    public async Task EndCallAsync(int callId, CancellationToken ct = default)
+    {
+        if (_connection is not { State: HubConnectionState.Connected })
+            return;
+
+        try
+        {
+            await _connection.InvokeAsync("EndCall", callId, ct);
+        }
+        catch
+        {
+            // La fin d'appel est best-effort : la déconnexion clôt aussi l'appel.
+        }
+    }
+
+    public async Task SendCallSignalAsync(int callId, string type, string payload, CancellationToken ct = default)
+    {
+        if (_connection is not { State: HubConnectionState.Connected })
+            return;
+
+        await _connection.InvokeAsync("SendCallSignal", callId, type, payload, ct);
+    }
+
+    private void EnsureConnected()
+    {
+        if (_connection is not { State: HubConnectionState.Connected })
+            throw new InvalidOperationException("La connexion temps réel n'est pas active.");
     }
 
     private void BuildConnection()
@@ -225,6 +285,12 @@ public sealed class RealtimeChatService : IAsyncDisposable
         _connection.On<PresenceChangedDto>("PresenceChanged", presence => PresenceChanged?.Invoke(presence));
         _connection.On<UserTypingDto>("UserTyping", typing => UserTyping?.Invoke(typing));
         _connection.On<NotificationDto>("NotificationReceived", notification => NotificationReceived?.Invoke(notification));
+
+        _connection.On<CallDto>("IncomingCall", call => IncomingCall?.Invoke(call));
+        _connection.On<CallDto>("CallAccepted", call => CallAccepted?.Invoke(call));
+        _connection.On<CallDto>("CallRejected", call => CallRejected?.Invoke(call));
+        _connection.On<CallDto>("CallEnded", call => CallEnded?.Invoke(call));
+        _connection.On<CallSignalDto>("CallSignal", signal => CallSignalReceived?.Invoke(signal));
 
         _connection.Reconnecting += error =>
         {

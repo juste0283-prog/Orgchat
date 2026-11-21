@@ -9,8 +9,10 @@
 dotnet-sdk==10.0.403
 windows-version==Windows 10/11 (x64)
 # Client desktop uniquement (WinForms) ; le serveur peut tourner en headless (LAN/VPN).
+# Appels audio : runtime WebView2 Evergreen requis sur les postes clients (fourni avec Edge).
+webview2-runtime==Evergreen (Microsoft Edge WebView2)
 # Base de données (actuelle) : SQLite (fichier OrgChat.db, migration automatique au démarrage).
-# Préparation migration future : PostgreSQL (provider Npgsql référencé, configuration via DatabaseProvider).
+# Déploiement Docker : PostgreSQL (provider Npgsql, DatabaseProvider=PostgreSQL, schema de reference InitialPostgresSchema).
 # Optionnel (déploiement conteneurisé serveur + PostgreSQL) : Docker / Docker Compose (voir docker-compose.yml, .env.example).
 # Optionnel (consultation de la base depuis un navigateur) : service pgAdmin conteneurisé (profil "tools", port 5050).
 
@@ -53,7 +55,8 @@ Microsoft.EntityFrameworkCore.Sqlite==10.0.0
 # FRONTEND — OrgChat.Client (net10.0-windows, WinForms)
 # =====================================================
 Microsoft.AspNetCore.SignalR.Client==10.0.14
-# (WinExe, UseWindowsForms=true — aucun autre NuGet)
+Microsoft.Web.WebView2==1.0.4314.35
+# (WinExe, UseWindowsForms=true — WebView2 : fenetre d'appel audio WebRTC embarquee)
 
 # =====================================================
 # COMMANDES

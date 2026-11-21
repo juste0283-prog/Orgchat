@@ -5,7 +5,7 @@
     environment:
       POSTGRES_DB: orgchat
       POSTGRES_USER: orgchat
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD dans .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -26,8 +26,8 @@
     environment:
       ASPNETCORE_URLS: http://+:5000
       DatabaseProvider: PostgreSQL
-      ConnectionStrings__PostgreSQL: Host=db;Port=5432;Database=orgchat;Username=orgchat;Password=${POSTGRES_PASSWORD:-change-me}
-      JwtSettings__Key: ${JWT_KEY:-dev-only-change-me-with-a-long-random-secret-key-32chars}
+      ConnectionStrings__PostgreSQL: Host=db;Port=5432;Database=orgchat;Username=orgchat;Password=${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD dans .env}
+      JwtSettings__Key: ${JWT_KEY:?Definir JWT_KEY dans .env}
       OrgChat__PublicBaseUrl: ${PUBLIC_BASE_URL:-}
     ports:
       - "5000:5000"
@@ -47,7 +47,7 @@
         condition: service_healthy
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-pgadmin4@pgadmin.org}
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-change-me}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Definir PGADMIN_PASSWORD dans .env}
       PGADMIN_CONFIG_SERVER_MODE: "False"
       PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
     ports:

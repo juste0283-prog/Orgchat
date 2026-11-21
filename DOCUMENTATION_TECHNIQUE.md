@@ -60,6 +60,7 @@ Client (WinForms, séparé)
 | `Message` | `Messages` | Message : conversation, expéditeur, contenu, horodatage serveur, état édité/supprimé |
 | `Attachment` | `Attachments` | Pièce jointe : message, nom original, nom de stockage, type, taille, chemin |
 | `Notification` | `Notifications` | Notification : utilisateur, type, payload JSON, date de lecture |
+| `Call` | `Calls` | Appel audio 1:1 : conversation, initiateur, début/fin, statut (`CallStatus`). Métadonnées uniquement, aucun média stocké |
 | `Organization` | `Organizations` | Organisation : nom (unique), logo, coordonnées (email/phone/adresse), statut, paramètres JSON |
 | `Department` | `Departments` | Département d'une organisation : nom (unique par organisation), description, responsable (`ManagerUserId`), statut |
 | `DepartmentMember` | `DepartmentMembers` | Affectation utilisateur ↔ département avec `IsPrimary` (conçu pour évoluer vers le multi-affectation) |
@@ -122,11 +123,11 @@ les données** :
 migrations (`DatabaseBackup.CreateBeforeMigration`). Script manuel de
 sauvegarde et de purge 30 jours : `backend/scripts/backup-database.ps1`.
 
-### 2.4 Préparation PostgreSQL
+### 2.4 PostgreSQL (déploiement conteneurisé)
 
-- Le projet est préparé pour une migration future vers PostgreSQL : provider `Npgsql.EntityFrameworkCore.PostgreSQL` référencé, sélection par `DatabaseProvider` (`Sqlite` par défaut, `PostgreSQL`/`Npgsql`) et chaîne `ConnectionStrings:PostgreSQL`.
-- **Migrations** : les migrations actuelles (`*InitialSqlite*`) sont spécifiques à SQLite. Une migration réelle vers PostgreSQL nécessite de générer/appliquer un jeu de migrations EF Core ciblant Npgsql (et de migrer les données si besoin).
-- Un script de référence/historique est fourni dans `backend/scripts/postgresql/init.sql` (schéma de base ancien) ; pour PostgreSQL, privilégier les migrations EF Core générées depuis le modèle actuel. Un script de sauvegarde est préparé : `backend/scripts/backup-database-postgresql.ps1`.
+- Le provider `Npgsql.EntityFrameworkCore.PostgreSQL` est référencé ; la sélection se fait via `DatabaseProvider` (`Sqlite` par défaut en local, `PostgreSQL` dans le déploiement Docker) et la chaîne `ConnectionStrings:PostgreSQL`.
+- **Migrations** : la migration `InitialPostgresSchema` décrit le schéma de référence. Elle est appliquée via `MigrateAsync()` au démarrage en mode SQLite ; en mode PostgreSQL (Docker), une base vide est initialisée via `EnsureCreatedAsync()`. Une évolution durable nécessitera des jeux de migrations dédiés à chaque provider.
+- Un script de référence/historique est fourni dans `backend/scripts/postgresql/init.sql` (schéma de base ancien) ; pour PostgreSQL, privilégier le schéma généré depuis le modèle actuel. Un script de sauvegarde est préparé : `backend/scripts/backup-database-postgresql.ps1`.
 
 ---
 
@@ -154,10 +155,10 @@ sauvegarde et de purge 30 jours : `backend/scripts/backup-database.ps1`.
 
 | Règle | Implémentation |
 |-------|---------------|
-| Pas de mot de passe en clair | PBKDF2 hash à l'inscription et vérification à la connexion |
+| Pas de mot de passe en clair | PBKDF2 hash à la création/activation du compte et vérification à la connexion |
 | Compte désactivé bloqué | Vérification `IsActive` à la connexion **et à chaque requête authentifiée** (middleware `Program.cs`) |
 | Révocation immédiate | Un JWT encore valide est rejeté en `401` si le compte a été désactivé, supprimé ou anonymisé |
-| Mot de passe minimal | 8 caractères pour l'inscription, le changement personnel et la réinitialisation admin |
+| Mot de passe minimal | 8 caractères pour l'activation du compte, le changement personnel et la réinitialisation admin |
 | Messages d'erreur génériques | "Identifiants invalides" (ne révèle pas si l'utilisateur existe) |
 | Autorisation API | `[Authorize]` sur tous les endpoints sensibles ; `[Authorize(Roles = "Admin")]` pour l'administration |
 | Autorisation SignalR | `[Authorize]` sur le `ChatHub` ; vérification d'appartenance à la conversation |
@@ -234,7 +235,7 @@ révoquée/expirée.
 | `DELETE` | `/api/users/{id}` | Admin | Supprime/anonymise un compte (sauf soi-même) |
 
 **Règles d'administration :**
-- Aucune auto-inscription : `POST /api/auth/register` est désactivé par défaut.
+- Aucune auto-inscription : `POST /api/auth/register` est désactivé par défaut (réponse `403`) ; seuls les administrateurs créent des comptes.
 - Seul le SuperAdmin peut désigner un `OrgAdmin` ou un `Supervisor`.
 - Un admin ne peut pas se retirer lui-même son propre rôle administrateur.
 - Le dernier administrateur actif est protégé : impossible de le rétrograder, de le désactiver ou de le supprimer.
@@ -516,6 +517,11 @@ les entrées dont l'acteur appartient à son organisation.
 | `StartTyping` | `conversationId` | Signale que l'utilisateur saisit un message |
 | `StopTyping` | `conversationId` | Signale la fin de la saisie |
 | `GetOnlineUsers` | — | Retourne les identifiants des utilisateurs ayant au moins une connexion active |
+| `StartCall` | `conversationId` | Crée un appel audio 1:1 (statut `Ringing`) et envoie `IncomingCall` au destinataire |
+| `AcceptCall` | `callId` | Le destinataire accepte (statut `Accepted`) ; notifie l'appelant |
+| `RejectCall` | `callId` | Le destinataire refuse (statut `Rejected`) ; notifie l'appelant |
+| `EndCall` | `callId` | Termine l'appel (statut `Ended`) ; notifie l'autre participant |
+| `SendCallSignal` | `callId`, `type`, `payload` | Relaie une offre/réponse SDP ou un candidat ICE à l'autre participant |
 
 ### 5.3 Événements reçus par le client
 
@@ -530,6 +536,11 @@ les entrées dont l'acteur appartient à son organisation.
 | `MessageDeleted` | `MessageDeletedDto` | Un message a été supprimé logiquement |
 | `ConversationUpdated` | `ConversationDto` | Membres, titre ou dernier message d'une conversation mis à jour |
 | `ConversationDeleted` | `ConversationDeletedDto` | Conversation supprimée ou utilisateur retiré/partant |
+| `IncomingCall` | `CallDto` | Appel audio entrant destiné à l'utilisateur (groupe `user-{userId}`) |
+| `CallAccepted` | `CallDto` | Le destinataire a accepté l'appel |
+| `CallRejected` | `CallDto` | Le destinataire a refusé l'appel |
+| `CallEnded` | `CallDto` | L'autre participant a raccroché ou s'est déconnecté |
+| `CallSignal` | `CallSignalDto` | Signalisation WebRTC relayée (offre/réponse SDP, candidat ICE) |
 
 Chaque connexion authentifiée est ajoutée au groupe SignalR `user-{userId}` afin de recevoir ses notifications, y compris lorsque l'utilisateur n'a pas rejoint la conversation concernée. Le hub conserve la liste des connexions par utilisateur pour pouvoir retirer immédiatement toutes ses connexions d'un groupe lorsqu'il quitte ou est retiré d'une conversation.
 
@@ -548,6 +559,39 @@ Lors de la reconnexion :
 2. Le client appelle `JoinConversation(conversationId)` pour chaque conversation active
 3. Le client appelle `GetHistory(conversationId, page, pageSize)` pour récupérer les messages manqués
 4. L'API REST `/api/conversations/{id}/messages` peut aussi être utilisée pour l'historique
+
+### 5.6 Flux d'appel audio 1:1 (WebRTC)
+
+```
+Appelant                         Serveur (SignalR)                    Destinataire
+   |-- StartCall(conversationId) ---->|                                    |
+   |                                  |-- IncomingCall(CallDto) ---------->|
+   |                                  |                                    |
+   |                                  |<------------ AcceptCall(callId) ----|
+   |<---------- CallAccepted ---------|                                    |
+   |                                  |                                    |
+   |== offre SDP (SendCallSignal) ===>|== CallSignal (offer) =============>|
+   |<== réponse SDP (CallSignal) ======|<== SendCallSignal (answer) ========|
+   |<== candidats ICE (CallSignal) ===>|<== candidats ICE =================>|
+   |                                                                    |
+   |========== flux média WebRTC chiffré DTLS-SRTP, pair à pair ========|
+   |                                  |                                    |
+   |-- EndCall(callId) -------------->|-- CallEnded(CallDto) ------------->|
+```
+
+- **Portée** : conversations privées à deux participants uniquement (même organisation,
+  garantie par l'appartenance à la conversation).
+- **Média** : jamais relayé ni stocké par le serveur ; il circule directement entre les
+  postes (DTLS-SRTP). Le serveur ne voit que les métadonnées d'appel (identifiants,
+  horodatage, statut, durée) et relaie la signalisation SDP/ICE.
+- **Contrôles client** : accepter/refuser, micro on/off, raccrocher ;
+  fermeture de la fenêtre ou déconnexion ⇒ `EndCall` / nettoyage automatique.
+- **Audit** : `CallStarted`, `CallAnswered`, `CallRejected`, `CallEnded` (durée),
+  sans aucun contenu.
+- **Dépendance client** : WebView2 Evergreen (installé avec Microsoft Edge sur
+  Windows 10/11 ; runtime autonome disponible hors ligne si nécessaire).
+- **Réseau** : sur LAN/VPN, les candidats hôte suffisent (aucun STUN/TURN requis) ;
+  aucun trafic Internet n'est nécessaire.
 
 ---
 
@@ -616,7 +660,7 @@ Tâche d'arrière-plan exécutée toutes les 6 heures (hors environnement `Test`
   "DatabaseProvider": "Sqlite",
   "ConnectionStrings": {
     "DefaultConnection": "Data Source=OrgChat.db;Foreign Keys=True",
-    "PostgreSQL": "Host=localhost;Port=5432;Database=orgchat;Username=postgres;Password=<secret>"
+    "PostgreSQL": "Host=localhost;Port=5432;Database=orgchat;Username=orgchat"
   },
   "JwtSettings": {
     "Key": "",
@@ -637,13 +681,14 @@ Tâche d'arrière-plan exécutée toutes les 6 heures (hors environnement `Test`
 }
 ```
 
-- `DatabaseProvider` : `Sqlite` (actif, défaut) ou `PostgreSQL`/`Npgsql` (préparé pour une migration future).
+- `DatabaseProvider` : `Sqlite` (actif, défaut) ou `PostgreSQL`/`Npgsql` (déploiement Docker).
+- Ce modèle ne contient **aucune valeur secrète** : les identifiants et la clé JWT sont fournis uniquement par variables d'environnement ou configuration sécurisée (voir `.env.example`).
 
 ### 7.2 Variables d'environnement recommandées (production)
 
 - `DatabaseProvider` — `Sqlite` (actuel) ou `PostgreSQL` lors d’une migration
 - `ConnectionStrings__DefaultConnection` — chaîne SQLite active (ex. chemin absolu vers `OrgChat.db`) ou chaîne par défaut selon provider
-- `ConnectionStrings__PostgreSQL` — chaîne PostgreSQL (préparation/migration future, secret hors dépôt)
+- `ConnectionStrings__PostgreSQL` — chaîne PostgreSQL (déploiement Docker, valeur définie localement dans `.env`, secret hors dépôt)
 - `JwtSettings__Key` — clé secrète forte (minimum 32 caractères)
 - `ASPNETCORE_ENVIRONMENT` — `Production`
 - `ASPNETCORE_URLS` — `http://0.0.0.0:5000` (ou IP LAN/VPN spécifique)
@@ -660,10 +705,12 @@ Les fichiers sont écrits sous `<ContentRoot>/uploads/{yyyy}/{MM}/`. Ce dossier 
 - Initialisation automatique : `dbContext.Database.MigrateAsync()` au démarrage, avec sauvegarde préalable de la base dans `backups/` (SQLite uniquement)
 - Le fichier ne doit **jamais** être exposé aux clients ni placé sur un partage réseau
 
-### 8.2 Migrations (SQLite, actuelles)
+### 8.2 Migrations
+
+La migration `InitialPostgresSchema` décrit le schéma de référence. Elle est appliquée au démarrage via `MigrateAsync()` en mode SQLite (avec sauvegarde préalable) ; en mode PostgreSQL (Docker), le schéma d'une base vide est créé via `EnsureCreatedAsync()`.
 
 ```powershell
-# Créer une nouvelle migration SQLite (après modification d'entité, provider SQLite actif)
+# Créer une nouvelle migration après modification d'entité (provider SQLite actif)
 cd backend
 dotnet ef migrations add NomMigration -p OrgChat.Infrastructure -s OrgChat.Server
 
@@ -671,10 +718,10 @@ dotnet ef migrations add NomMigration -p OrgChat.Infrastructure -s OrgChat.Serve
 dotnet ef database update -p OrgChat.Infrastructure -s OrgChat.Server
 ```
 
-### 8.3 Préparation PostgreSQL (future migration)
+### 8.3 PostgreSQL
 
-- Le projet supporte la sélection du provider (`DatabaseProvider=PostgreSQL|Npgsql`) et référence `Npgsql.EntityFrameworkCore.PostgreSQL`, mais les migrations EF Core actuelles ciblent SQLite.
-- Pour migrer : configurer `ConnectionStrings:PostgreSQL`, générer un jeu de migrations PostgreSQL depuis le modèle actuel, créer/appliquer sur la base PostgreSQL, puis migrer les données si nécessaire.
+- Le projet supporte la sélection du provider (`DatabaseProvider=PostgreSQL|Npgsql`) et référence `Npgsql.EntityFrameworkCore.PostgreSQL`.
+- Le déploiement Docker utilise PostgreSQL : configurer `ConnectionStrings:PostgreSQL` via variables d'environnement (jamais dans un document). Une évolution durable nécessitera des jeux de migrations dédiés à chaque provider ; la migration des données depuis `OrgChat.db` se fera avec un outil ETL adapté.
 - Script de référence : `backend/scripts/postgresql/init.sql` (schéma historique de base ; ne reflète pas tout le modèle actuel). Sauvegarde préparée : `backend/scripts/backup-database-postgresql.ps1` (`pg_dump`).
 
 ---
@@ -684,7 +731,7 @@ dotnet ef database update -p OrgChat.Infrastructure -s OrgChat.Server
 ### 9.1 Types de tests
 
 - **Test de fumée** : `AppDbContextSmokeTests` — vérifie la création du schéma et l'insertion utilisateur
-- **Tests d'intégration auth** : `AuthIntegrationTests` — register, login, doublons, mauvais mot de passe
+- **Tests d'intégration auth** : `AuthIntegrationTests` — création libre désactivée, login, doublons, mauvais identifiants
 - **Tests d'intégration conversations** : `ConversationIntegrationTests` — création, liste, contrôle d'accès
 - **Tests d'intégration messages** : `MessageIntegrationTests` — envoi, pagination, contrôle d'accès
 - **Tests d'intégration lecture** : `ReadReceiptIntegrationTests` — compteur de non-lus et accusé de lecture
@@ -714,13 +761,17 @@ Les tests utilisent une base **InMemory** (via `OrgChatTestFactory`) pour évite
 
 ## 10. Flux d'utilisation typique
 
-### 10.1 Inscription et connexion
+### 10.1 Création de compte, activation et connexion
 
 ```
-Client → POST /api/auth/register  →  JWT token
+Admin  → POST /api/users         →  compte créé (lien d'activation ou mot de passe direct)
+Client → GET  /api/auth/activate?token=...  →  page d'activation (jeton à usage unique)
+Client → POST /api/auth/activate  →  JWT token
 Client → POST /api/auth/login     →  JWT token
 Client → GET  /api/users/me       →  Profil (header: Bearer <token>)
 ```
+
+La création libre (`POST /api/auth/register`) est désactivée par défaut : aucun secret ni identifiant n'est exposé dans un document.
 
 ### 10.2 Créer une conversation et envoyer un message
 
@@ -748,7 +799,7 @@ Client → GetHistory(conversationId, page, pageSize)
 
 ### 11.1 Implémenté (cœur de messagerie)
 
-- Authentification JWT, inscription, connexion
+- Authentification JWT, création de comptes par les administrateurs, activation, connexion
 - Comptes activés/désactivés
 - Conversations privées et groupes
 - Envoi et persistance de messages
@@ -769,10 +820,14 @@ Client → GetHistory(conversationId, page, pageSize)
 - Vérification du compte actif à chaque requête et révocation immédiate des jetons désactivés
 - Maintenance automatique (notifications anciennes, fichiers orphelins)
 - Notifications Windows locales lorsque la fenêtre n'est pas active
+- Appels audio 1:1 en WebRTC (WebView2), signalisation SignalR, rendez-vous accepter/refuser,
+  micro, raccrochage, nettoyage à la déconnexion, audit des métadonnées
 
 ### 11.2 Non implémenté (étapes futures)
 
-- Appels audio/vidéo (hors scope)
+- Appels de groupe (plus de deux participants)
+- Enregistrement des appels (refusé par conception : aucun média stocké)
+- Serveur TURN pour les réseaux à NAT symétrique (inutile en LAN/VPN)
 - Fédération multi-serveurs
 - Chiffrement de bout en bout des messages
 - Notifications push hors réseau local (le client affiche une notification Windows locale)
@@ -817,8 +872,8 @@ dotnet run
 Des fichiers sont fournis à la racine : `docker-compose.yml`, `.env.example`, `.dockerignore` et `backend/OrgChat.Server/Dockerfile`.
 
 ```powershell
-# 1) Créer .env depuis .env.example et renseigner des valeurs fortes (non commitées)
-#    POSTGRES_PASSWORD=<secret>, JWT_KEY=<secret-long>, PUBLIC_BASE_URL=http://<IP-hôte>:5000
+# 1) Créer .env depuis .env.example et renseigner localement les valeurs fortes demandées
+#    (aucune valeur n'est reproduite dans ce document ni dans le dépôt)
 # 2) Démarrer
 docker compose up -d --build
 docker compose ps
@@ -826,7 +881,8 @@ docker compose logs -f server
 ```
 
 - Services : `db` (PostgreSQL 16, volume `pgdata`, healthcheck) et `server` (port `5000:5000`, volume `uploads`). `DatabaseProvider=PostgreSQL`.
-- Pour un déploiement PostgreSQL initial, le schéma est créé au démarrage via `EnsureCreatedAsync()` (les migrations versionnées du dépôt ciblent SQLite) ; une évolution durable nécessitera un jeu de migrations EF Core dédié à PostgreSQL.
+- **Aucun secret par défaut** : `docker compose` refuse de démarrer si `POSTGRES_PASSWORD`, `JWT_KEY` ou `PGADMIN_PASSWORD` sont vides. Le serveur refuse également de démarrer sans `JwtSettings__Key` hors développement/tests.
+- Pour un déploiement PostgreSQL initial, le schéma est créé au démarrage via `EnsureCreatedAsync()` ; le schéma de référence reste décrit par la migration `InitialPostgresSchema`, appliquée en mode SQLite. Une évolution durable nécessitera des jeux de migrations EF Core dédiés à chaque provider.
 - Les clients se connectent à `http://<IP-de-l-hôte-Docker>:5000`. Ne pas exposer PostgreSQL inutilement ; hors réseau de confiance, placer un reverse proxy **HTTPS** devant le serveur.
 
 ### 13.2 Distribution du client sans dépendances
@@ -846,7 +902,7 @@ Le port `5432` de `orgchat-db` n’est pas publié sur l’hôte. Deux modes d�
 #### Interface web pgAdmin (service optionnel, profil `tools`)
 
 ```powershell
-# 1) Renseigner PGADMIN_EMAIL, PGADMIN_PASSWORD, PGADMIN_PORT dans .env (non commité)
+# 1) Renseigner les variables PGADMIN_* dans .env (non commité, voir .env.example)
 # 2) Démarrer uniquement l'interface
 docker compose --profile tools up -d pgadmin
 # 3) Ouvrir http://localhost:5050 (uniquement depuis le serveur)
@@ -980,8 +1036,8 @@ départements, supervision, audit), sans réécrire la messagerie existante.
   isolation par organisation pour les non-SuperAdmin.
 - ✅ **Frontend** : tableau de bord par rôle, module de supervision (7 pages, graphiques
   dessinés, tableaux thémés, filtres, pagination), profil/mot de passe, gestion des comptes.
-- ✅ **Tests** : 36 tests (authentification, comptes, RBAC, isolation, supervision, audit,
-  notifications, messagerie, affectations départementales, migrations non destructives).
+- ✅ **Tests** : 42 tests (authentification, comptes, RBAC, isolation, supervision, audit,
+  notifications, messagerie, appels audio, affectations départementales, migrations non destructives).
 
 ### 16.2 Matrice des rôles
 

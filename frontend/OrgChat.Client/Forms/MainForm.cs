@@ -60,6 +60,9 @@ public sealed class MainForm : Form
     private AvatarControl _headerAvatar = null!;
     private AvatarControl _meAvatar = null!;
     private Panel _headerPanel = null!;
+    private RoundedButton _callButton = null!;
+    private CallForm? _activeCallForm;
+    private IncomingCallForm? _incomingCallForm;
     private NotifyIcon _notifyIcon = null!;
     private int? _pendingNotificationConversationId;
     private readonly int? _initialConversationId;
@@ -326,7 +329,7 @@ public sealed class MainForm : Form
         var actions = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 420,
+            Width = 466,
             FlowDirection = FlowDirection.RightToLeft,
             WrapContents = false,
             BackColor = Palette.Background,
@@ -348,6 +351,12 @@ public sealed class MainForm : Form
         _notificationsButton.Click += OnNotificationsClicked;
         actions.Controls.Add(_notificationsButton);
 
+        _callButton = Ui.Ghost("📞", 38, 38);
+        _callButton.Margin = new Padding(8, 0, 0, 0);
+        _callButton.Visible = false;
+        _callButton.Click += OnCallClicked;
+        actions.Controls.Add(_callButton);
+
         _membersButton = Ui.Outline("Membres", 96, 38);
         _membersButton.Margin = new Padding(8, 0, 0, 0);
         _membersButton.Visible = false;
@@ -366,7 +375,7 @@ public sealed class MainForm : Form
 
         _headerPanel.Resize += (_, _) =>
         {
-            var width = Math.Max(120, _headerPanel.ClientSize.Width - 76 - 440);
+            var width = Math.Max(120, _headerPanel.ClientSize.Width - 76 - 486);
             _titleLabel.Width = width;
             _subtitleLabel.Width = width;
         };
@@ -501,6 +510,8 @@ public sealed class MainForm : Form
         _realtime.PresenceChanged += OnPresenceChanged;
         _realtime.UserTyping += OnUserTyping;
         _realtime.NotificationReceived += OnNotificationReceived;
+        _realtime.IncomingCall += OnIncomingCall;
+        _realtime.CallEnded += OnCallEndedForDialog;
         _realtime.StateChanged += OnRealtimeStateChanged;
         _realtime.Reconnected += OnRealtimeReconnected;
     }
@@ -852,6 +863,7 @@ public sealed class MainForm : Form
         {
             _headerAvatar.Visible = false;
             _membersButton.Visible = false;
+            _callButton.Visible = false;
             _titleLabel.Text = Localization.T("Bienvenue sur OrgChat");
             _subtitleLabel.Text = Localization.T("Sélectionnez une conversation pour commencer.");
             SetComposerEnabled(false);
@@ -869,6 +881,7 @@ public sealed class MainForm : Form
         _titleLabel.Text = title;
         RefreshHeaderSubtitle();
         _membersButton.Visible = _current.IsGroup;
+        _callButton.Visible = !_current.IsGroup && _current.Participants.Count == 2;
         SetComposerEnabled(true);
     }
 
@@ -1409,6 +1422,128 @@ public sealed class MainForm : Form
         {
             // Le résumé sera rafraîchi à la prochaine actualisation.
         }
+    }
+
+    // ------------------------------------------------------------------ Appels
+
+    private async void OnCallClicked(object? sender, EventArgs e)
+    {
+        if (_current is null || _current.IsGroup || _current.Participants.Count != 2)
+            return;
+
+        if (_activeCallForm is not null)
+        {
+            MessageBox.Show(
+                this,
+                Localization.T("Un appel est déjà en cours."),
+                Localization.T("Appel audio"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            var call = await _realtime.StartCallAsync(_current.Id);
+            OpenCallWindow(call, isCaller: true, _current.DisplayTitle(_auth.UserId));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                Ui.FriendlyError(ex),
+                Localization.T("Appel audio"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OnIncomingCall(CallDto call)
+    {
+        if (IsDisposed)
+            return;
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action<CallDto>(OnIncomingCall), call);
+            return;
+        }
+
+        _ = HandleIncomingCallAsync(call);
+    }
+
+    private async Task HandleIncomingCallAsync(CallDto call)
+    {
+        // Un seul appel à la fois : on refuse automatiquement les suivants.
+        if (_activeCallForm is not null || _incomingCallForm is not null)
+        {
+            try
+            {
+                await _realtime.RejectCallAsync(call.Id);
+            }
+            catch
+            {
+                // L'appel a pu expirer entre-temps.
+            }
+            return;
+        }
+
+        using var dialog = new IncomingCallForm(call.InitiatorName, call.Id);
+        _incomingCallForm = dialog;
+        var result = dialog.ShowDialog(this);
+        _incomingCallForm = null;
+
+        try
+        {
+            if (result == DialogResult.OK)
+            {
+                await _realtime.AcceptCallAsync(call.Id);
+                OpenCallWindow(call, isCaller: false, call.InitiatorName);
+            }
+            else
+            {
+                await _realtime.RejectCallAsync(call.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                Ui.FriendlyError(ex),
+                Localization.T("Appel audio"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OnCallEndedForDialog(CallDto call)
+    {
+        if (IsDisposed)
+            return;
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(new Action<CallDto>(OnCallEndedForDialog), call);
+            return;
+        }
+
+        if (_incomingCallForm is not null && _incomingCallForm.CallId == call.Id)
+        {
+            _incomingCallForm.DialogResult = DialogResult.Cancel;
+            _incomingCallForm.Close();
+        }
+    }
+
+    private void OpenCallWindow(CallDto call, bool isCaller, string peerName)
+    {
+        var form = new CallForm(_realtime, call, isCaller, peerName);
+        _activeCallForm = form;
+        form.FormClosed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeCallForm, form))
+                _activeCallForm = null;
+        };
+        form.Show(this);
     }
 
     // -------------------------------------------------------------- Realtime
@@ -2176,6 +2311,8 @@ public sealed class MainForm : Form
         _realtime.PresenceChanged -= OnPresenceChanged;
         _realtime.UserTyping -= OnUserTyping;
         _realtime.NotificationReceived -= OnNotificationReceived;
+        _realtime.IncomingCall -= OnIncomingCall;
+        _realtime.CallEnded -= OnCallEndedForDialog;
         _realtime.StateChanged -= OnRealtimeStateChanged;
         _realtime.Reconnected -= OnRealtimeReconnected;
         _markReadTimer.Stop();

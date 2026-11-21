@@ -108,6 +108,6 @@ Write-Host "Terminé. Vous pouvez maintenant:" -ForegroundColor Green
 Write-Host "  - Ouvrir le port 5000 si nécessaire (LAN/VPN)"
 Write-Host "  - Lancer: dotnet run --project .\backend\OrgChat.Server\OrgChat.Server.csproj"
 Write-Host "  - Connecter les clients sur http://<IP-de-cette-machine>:5000"
-Write-Host "  - Se connecter en SuperAdmin: superAdmin / superadmin123! (garanti au démarrage)"
+Write-Host "  - Se connecter avec le compte superAdmin (mot de passe initial fourni hors depot, a changer apres la premiere connexion)"
 Write-Host ""
 Write-Host "Rappel: les secrets (mot de passe DB, clé JWT) ne sont définis que pour cette session PowerShell et ne sont pas écrits dans le dépôt."

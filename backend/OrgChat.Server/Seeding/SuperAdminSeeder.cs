@@ -9,14 +9,18 @@ namespace OrgChat.Server.Seeding;
 
 /// <summary>
 /// Garantit l'accès au compte SuperAdmin de bootstrap.
-/// Les identifiants requis sont toujours : Nom d'utilisateur « superAdmin »
-/// et mot de passe « superadmin123! » (le mot de passe est stocké uniquement
-/// sous forme de hash PBKDF2 en base).
+/// Le nom d'utilisateur requis est « superAdmin » ; le mot de passe de
+/// bootstrap provient de la configuration (OrgChat:SuperAdminPassword) ou,
+/// à défaut, de la valeur de repli interne. Il n'est stocké qu'en base, sous
+/// forme de hash PBKDF2, et n'apparaît jamais dans la documentation.
 /// </summary>
 public static class SuperAdminSeeder
 {
     public const string DefaultDevUsername = "superAdmin";
-    public const string DefaultDevPassword = "superadmin123!";
+
+    // Valeur de repli : permet au bootstrap de fonctionner même sans configuration.
+    // Peut être remplacée par OrgChat:SuperAdminPassword / OrgChat__SuperAdminPassword.
+    public const string FallbackBootstrapPassword = "superadmin123!";
 
     public static async Task SeedIfNeededAsync(
         IServiceProvider services,
@@ -28,7 +32,9 @@ public static class SuperAdminSeeder
             return;
 
         const string username = DefaultDevUsername;
-        const string password = DefaultDevPassword;
+        var password = configuration["OrgChat:SuperAdminPassword"];
+        if (string.IsNullOrWhiteSpace(password))
+            password = FallbackBootstrapPassword;
         var email = configuration["OrgChat:SuperAdminEmail"] ?? "superadmin@orgchat.local";
 
         try

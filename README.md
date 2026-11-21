@@ -7,6 +7,7 @@ Plateforme de messagerie professionnelle pour organisation, conçue pour un dép
 - **Base (actuelle)** : SQLite (fichier local côté serveur), migrations automatiques au démarrage
 - **Préparation migration** : support prévu pour PostgreSQL (provider Npgsql, configuration par `DatabaseProvider`) ; migrations PostgreSQL à générer lors de la bascule
 - **Temps réel** : SignalR (`/hubs/chat`)
+- **Appels audio** : WebRTC 1:1 pair à pair (WebView2), signalisation SignalR, média jamais relayé par le serveur
 - **Sécurité** : RBAC 5 rôles, sessions révocables, audit inaltérable, isolation multi-organisations
 
 ## Fonctionnalités
@@ -63,6 +64,20 @@ pas seulement dans l'interface.
 - Recherche de messages, accusés de lecture, non-lus, présence et indicateur de saisie.
 - Reconnexion automatique et notifications Windows locales.
 
+### Appels audio (1:1)
+- Appel audio entre les **deux participants d'une conversation privée**, depuis l'en-tête
+  de la conversation (bouton 📞).
+- **WebRTC pair à pair** : le flux audio ne transite jamais par le serveur
+  (chiffrement DTLS-SRTP). Le serveur relaie uniquement la signalisation SDP/ICE via SignalR.
+- Sonnerie entrante avec **accepter / refuser**, micro on/off, raccrocher.
+- Minuterie de communication et état de connexion affichés en direct.
+- Fin automatique propre en cas de fermeture de fenêtre ou de déconnexion du pair.
+- **Aucun média, aucun enregistrement** : seules les métadonnées d'appel (début, fin,
+  statut, durée) sont enregistrées et auditées.
+- Fonctionne **sans Internet** sur LAN/VPN (candidats hôte, pas de STUN/TURN nécessaire).
+- **Prérequis client** : runtime **WebView2 Evergreen** (fourni avec Microsoft Edge sur
+  Windows 10/11 ; installateur autonome disponible hors ligne).
+
 ### Interface client
 - Tableau de bord et navigation **propres à chaque rôle**.
 - Module de supervision dédié : graphiques dessinés, tableaux thémés, filtres, pagination.
@@ -91,6 +106,8 @@ DOCUMENTATION_TECHNIQUE.md documentation backend détaillée
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - Windows 10/11 pour le client WinForms
+- Runtime **WebView2 Evergreen** pour les appels audio (fourni avec Microsoft Edge ;
+  installateur autonome disponible hors ligne)
 - Aucun serveur de base externe requis en mode actuel : SQLite est utilisé par défaut (fichier `OrgChat.db` côté serveur). PostgreSQL est préparé pour une migration future (serveur PostgreSQL requis lors de la bascule).
 
 ## Démarrage rapide
@@ -121,8 +138,9 @@ le fichier `frontend/OrgChat.Client/appsettings.json` ou la variable d'environne
 
 ### Premier compte (racine)
 
-- Au démarrage, le serveur garantit l'existence d'un compte **SuperAdmin** avec l'identifiant **`superAdmin`** et le mot de passe de bootstrap attendu, afin de permettre l'accès initial à l'administration.
-- Ce mot de passe n'est jamais stocké en clair (uniquement son hash PBKDF2 en base) et ne doit pas être consigné dans les fichiers de configuration ou de démonstration ; communiquez-le et gérez-le selon la politique de sécurité de votre organisation.
+- Au démarrage, le serveur garantit l'existence d'un compte **SuperAdmin** avec l'identifiant **`superAdmin`** et un mot de passe de bootstrap défini côté serveur, afin de permettre l'accès initial à l'administration.
+- Le mot de passe initial n'est **jamais** documenté, ni stocké en clair (uniquement son hash PBKDF2 en base). Il est transmis par le canal sécurisé de votre organisation et doit être changé immédiatement après la première connexion.
+- Aucun secret (mot de passe, clé JWT, jeton) ne doit être inscrit dans un fichier de configuration versionné, un README ou une démonstration.
 - Le SuperAdmin peut ensuite gérer les organisations et créer les comptes `OrgAdmin` / `Supervisor`.
 
 ## Tests
@@ -146,7 +164,7 @@ messagerie, migrations non destructives et non-régression.
   "DatabaseProvider": "Sqlite",
   "ConnectionStrings": {
     "DefaultConnection": "Data Source=OrgChat.db;Foreign Keys=True",
-    "PostgreSQL": "Host=localhost;Port=5432;Database=orgchat;Username=postgres;Password=<secret>"
+    "PostgreSQL": "Host=localhost;Port=5432;Database=orgchat;Username=orgchat"
   },
   "JwtSettings": {
     "Key": "",
@@ -160,7 +178,7 @@ messagerie, migrations non destructives et non-régression.
 }
 ```
 
-- **Aucun secret ne doit être commité**. Fournissez-les via des variables d'environnement ou une configuration sécurisée (ex. `ConnectionStrings__DefaultConnection`, `ConnectionStrings__PostgreSQL`, `JwtSettings__Key`).
+- **Aucun secret ne doit être commité ni documenté**. Fournissez-les via des variables d'environnement ou une configuration sécurisée (ex. `ConnectionStrings__PostgreSQL`, `JwtSettings__Key`). Le fichier ci-dessus ne contient aucune valeur secrète ; voir `.env.example` pour la liste des variables à renseigner localement.
 - `DatabaseProvider` : `Sqlite` (actuel, par défaut) ou `PostgreSQL`/`Npgsql` (préparé pour une migration future).
 - `OrgChat:PublicBaseUrl` : URL publique du serveur (ex. `https://chat.example.org`) utilisée dans les liens d'activation. Vide = déduite de la requête HTTP.
 - `SmtpSettings:Host` vide : aucun e-mail n'est envoyé ; le lien d'activation est copiable depuis l'interface.
@@ -169,17 +187,17 @@ messagerie, migrations non destructives et non-régression.
 
 ### Actuel : SQLite (actif)
 - **SGBD** : SQLite (fichier `OrgChat.db` côté serveur), utilisé via EF Core (`Microsoft.EntityFrameworkCore.Sqlite`). Aucun mot de passe de base de données n’est requis.
-- **Migrations** : migration initiale SQLite fournie (`Migrations/*InitialSqlite*`). Au démarrage, le serveur applique automatiquement les migrations (`MigrateAsync()`), avec sauvegarde préalable de la base dans `backups/` quand le fichier existe (`backend/scripts/backup-database.ps1`).
-- **Sécurité/secret JWT** : `JwtSettings:Key` doit être défini en production (variable d’environnement `JwtSettings__Key` ou configuration sécurisée). En `Development`, une clé de secours locale est utilisée si la clé n’est pas fournie, pour faciliter l’exécution.
+- **Migrations** : le schéma de référence est décrit par la migration `InitialPostgresSchema` (`backend/OrgChat.Infrastructure/Migrations/`). En mode SQLite, le serveur l'applique au démarrage via `MigrateAsync()`, avec sauvegarde préalable de la base dans `backups/` quand le fichier existe (`backend/scripts/backup-database.ps1`).
+- **Sécurité/secret JWT** : `JwtSettings:Key` doit être défini en production (variable d’environnement `JwtSettings__Key` ou configuration sécurisée) ; hors `Development`/`Test`, le serveur **refuse de démarrer** si la clé est absente. En développement, une clé de secours locale est utilisée pour faciliter l’exécution.
 - **Échange multi-utilisateurs (LAN/VPN)** : les clients ne se connectent pas directement à la base ; ils passent tous par le serveur (API + SignalR) qui lit/écrit dans la base et diffuse les messages en temps réel. Pour un usage multi-utilisateurs sur le même sous-réseau/VPN :
   - lancer le serveur sur une machine accessible (`http://0.0.0.0:5000` par défaut en dev), ouvrir le port 5000 si nécessaire ;
   - configurer chaque client avec `http://<IP-ou-hôte-serveur>:5000` ;
-  - créer/activer les comptes utilisateurs (SuperAdmin garanti : `superAdmin` / `superadmin123!`).
+  - créer/activer les comptes utilisateurs (le compte `superAdmin` est garanti ; son mot de passe initial est fourni hors documentation et doit être changé).
   - la base SQLite doit rester locale au serveur (ne pas la partager comme fichier réseau).
 
-### Préparation : PostgreSQL (future migration)
-- Le projet est **préparé** pour PostgreSQL : le package `Npgsql.EntityFrameworkCore.PostgreSQL` est référencé et le serveur peut sélectionner le provider via `DatabaseProvider` (`Sqlite` par défaut, `PostgreSQL`/`Npgsql` prévu) avec la chaîne `ConnectionStrings:PostgreSQL`.
-- **Migrations** : les migrations EF Core sont spécifiques au provider ; les migrations actuelles ciblent SQLite. Lors d’une migration réelle vers PostgreSQL, il faudra générer/appliquer un jeu de migrations PostgreSQL (ex. `dotnet ef migrations add InitialPostgres -p backend/OrgChat.Infrastructure -s backend/OrgChat.Server`) sur une base PostgreSQL, puis migrer les données depuis `OrgChat.db` si nécessaire (ETL/outils comme `pgloader`).
+### PostgreSQL (déploiement conteneurisé)
+- Le package `Npgsql.EntityFrameworkCore.PostgreSQL` est référencé ; le serveur sélectionne le provider via `DatabaseProvider` (`Sqlite` par défaut en local, `PostgreSQL` dans le déploiement Docker).
+- **Schéma** : la migration `InitialPostgresSchema` décrit le schéma de référence. En mode SQLite, elle est appliquée via `MigrateAsync()` ; en mode PostgreSQL (Docker), une base vide est initialisée via `EnsureCreatedAsync()`. Une évolution durable nécessitera des jeux de migrations dédiés à chaque provider ; la migration des données depuis `OrgChat.db` se fera avec un outil ETL adapté.
 - **Sauvegarde PostgreSQL** : script préparé `backend/scripts/backup-database-postgresql.ps1` (via `pg_dump`). Pour de fortes charges/concurrences ou un déploiement distribué, PostgreSQL est recommandé.
 
 ## Déploiement Docker (LAN/VPN, multi-machines)
@@ -189,10 +207,9 @@ Le projet inclut un déploiement conteneurisé du **serveur + PostgreSQL** (reco
 **Fichiers fournis** : `docker-compose.yml`, `backend/OrgChat.Server/Dockerfile`, `.env.example`, `.dockerignore`.
 
 1. **Configurer les variables (sans exposer de secrets)** :
-   - Copier `.env.example` vers `.env` (non commité, ignoré par `.gitignore`) et renseigner des valeurs fortes :
-     - `POSTGRES_PASSWORD=<secret>`
-     - `JWT_KEY=<secret-long-min-32-caractères>`
-     - `PUBLIC_BASE_URL=http://<IP-hôte>:5000` (optionnel, liens d’activation)
+   - Copier `.env.example` vers `.env` (non commité, ignoré par `.gitignore`) et renseigner localement les valeurs fortes demandées : accès PostgreSQL, clé de signature JWT, et éventuellement `PUBLIC_BASE_URL` pour les liens d'activation.
+   - Ne jamais reporter ces valeurs dans un document, un log ou un fichier versionné.
+   - `docker compose` **refuse de démarrer** si `POSTGRES_PASSWORD`, `JWT_KEY` ou `PGADMIN_PASSWORD` sont vides : aucun mot de passe par défaut n'est utilisé.
 2. **Démarrer** :
    ```powershell
    docker compose up -d --build
@@ -201,27 +218,22 @@ Le projet inclut un déploiement conteneurisé du **serveur + PostgreSQL** (reco
    ```
 3. **Accès réseau** : le serveur écoute sur `http://0.0.0.0:5000` (port `5000` publié). Les clients (même LAN/VPN) se connectent à `http://<IP-de-l-hôte-Docker>:5000`. Ouvrir le port **5000/TCP** en entrée sur le pare-feu de l’hôte.
 4. **Persistance** : volumes `pgdata` (base PostgreSQL) et `uploads` (pièces jointes), plus `pgadmin` si l’interface de consultation est utilisée. `docker compose down` conserve les volumes.
-5. **Compte initial** : `superAdmin` / `superadmin123!` garanti au démarrage (à gérer selon la politique de sécurité de l’organisation).
+5. **Compte initial** : le compte `superAdmin` est garanti au démarrage ; son mot de passe initial est communiqué par le canal sécurisé prévu (jamais dans ce dépôt) et doit être changé immédiatement.
 
-**Remarques** : PostgreSQL est utilisé pour la concurrence multi-utilisateurs. Pour un déploiement PostgreSQL initial, le schéma est créé au démarrage via `EnsureCreatedAsync()` (les migrations versionnées actuelles ciblent SQLite) ; une évolution durable nécessitera un jeu de migrations EF Core dédié à PostgreSQL. Ne pas exposer PostgreSQL inutilement ; hors réseau de confiance, placer un reverse proxy **HTTPS** devant le serveur.
+**Remarques** : PostgreSQL est utilisé pour la concurrence multi-utilisateurs. Pour un déploiement initial, le schéma est créé au démarrage via `EnsureCreatedAsync()` ; le schéma de référence reste décrit par la migration `InitialPostgresSchema` appliquée en mode SQLite. Une évolution durable nécessitera des jeux de migrations EF Core dédiés à chaque provider. Ne pas exposer PostgreSQL inutilement ; hors réseau de confiance, placer un reverse proxy **HTTPS** devant le serveur.
 
 ### Consulter la base depuis un navigateur (pgAdmin intégré, recommandé)
 
 Une interface web **pgAdmin** est fournie dans `docker-compose.yml` (service `pgadmin`, profil `tools`, donc **non démarré** par défaut). Elle rejoint le réseau interne et se connecte à `db:5432` : le port PostgreSQL reste **non exposé**.
 
-1. Renseigner dans `.env` (valeurs fortes, non commitées) :
-   ```ini
-   PGADMIN_EMAIL=pgadmin4@pgadmin.org   # domaine valide obligatoire (.local refusé) ; identifiant de connexion pgAdmin
-   PGADMIN_PASSWORD=<secret-admin-pgadmin>
-   PGADMIN_PORT=5050
-   ```
+1. Renseigner dans `.env` les variables `PGADMIN_EMAIL`, `PGADMIN_PASSWORD` et `PGADMIN_PORT` avec des valeurs fortes et non commitées (voir `.env.example`). L'adresse pgAdmin doit utiliser un domaine valide (`.local` refusé). Aucune valeur n'est reproduite dans ce document.
 2. Démarrer l’interface :
    ```powershell
    docker compose --profile tools up -d pgadmin
    docker compose ps
    ```
 3. Ouvrir `http://localhost:5050` **sur le serveur uniquement** : la publication est limitée à la boucle locale (`127.0.0.1:5050:80`), donc l’interface n’est **pas** joignable depuis les autres postes du réseau.
-4. Se connecter avec `PGADMIN_EMAIL` / `PGADMIN_PASSWORD`. Le serveur **« OrgChat (PostgreSQL) »** est déjà enregistré (`deploy/pgadmin/servers.json`, hôte `db`, base `orgchat`, utilisateur `orgchat`) ; le mot de passe demandé à la connexion est celui de `POSTGRES_PASSWORD` (`.env`). Il n’est jamais stocké dans le dépôt.
+4. Se connecter avec les identifiants définis dans `.env`. Le serveur **« OrgChat (PostgreSQL) »** est déjà enregistré (`deploy/pgadmin/servers.json`, hôte `db`, base `orgchat`, utilisateur `orgchat`) ; l'accès utilise la valeur de `POSTGRES_PASSWORD` définie localement dans `.env`. Aucune valeur n'est stockée dans le dépôt ni dans ce document.
 5. Naviguer dans `Servers → OrgChat (PostgreSQL) → Databases → orgchat → Schemas → public → Tables`, puis clic droit sur une table → **View/Edit Data**.
 
 Pour arrêter l’interface sans toucher au serveur : `docker compose --profile tools stop pgadmin`. Le volume `pgadmin` conserve la configuration. L’accès est volontairement limité au serveur (`127.0.0.1:5050`) : pgAdmin donne accès à toutes les données, sans le RBAC OrgChat. Pour un accès distant exceptionnel, passer par un tunnel SSH plutôt que d’exposer le port.
@@ -263,7 +275,7 @@ services:
       - "127.0.0.1:5433:5432"   # 5433 côté hôte si 5432 est déjà utilisé
 ```
 
-Connexion : hôte `localhost`, port `5433`, base `orgchat`, utilisateur `orgchat`, mot de passe = valeur de `POSTGRES_PASSWORD` dans `.env` (ne jamais la communiquer ni la commiter). Ne pas exposer `5432` sur `0.0.0.0` sur un réseau non maîtrisé.
+Connexion : hôte `localhost`, port `5433`, base `orgchat`, utilisateur `orgchat` ; l'authentification utilise la valeur locale de `POSTGRES_PASSWORD` dans `.env` (ne jamais la communiquer ni la commiter). Ne pas exposer `5432` sur `0.0.0.0` sur un réseau non maîtrisé.
 
 **Sauvegarde / export** (éviter la redirection `>` de PowerShell qui écrit en UTF‑16 et corrompt le dump) :
 

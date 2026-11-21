@@ -34,4 +34,10 @@ public static class AuditActions
     public const string LoginFailed = "LoginFailed";
     public const string SessionRevoked = "SessionRevoked";
     public const string AccessDenied = "AccessDenied";
+
+    // Appels audio (métadonnées uniquement)
+    public const string CallStarted = "CallStarted";
+    public const string CallAnswered = "CallAnswered";
+    public const string CallRejected = "CallRejected";
+    public const string CallEnded = "CallEnded";
 }

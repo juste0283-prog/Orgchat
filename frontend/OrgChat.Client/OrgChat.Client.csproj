@@ -14,10 +14,13 @@
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
     <!-- Les contrôles sont construits par code : pas de sérialisation Designer. -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <!-- Publication en un seul fichier : embarque aussi WebView2Loader.dll (natif). -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 
   <ItemGroup>

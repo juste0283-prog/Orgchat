@@ -48,3 +48,8 @@ publish/
 bin/
 obj/
 .vs/
+publish/
+bin/
+obj/
+.vs/
+*.exe

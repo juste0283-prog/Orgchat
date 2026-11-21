@@ -10,9 +10,10 @@ CHOIX TECHNIQUES
 - Client : C# Windows Forms, .NET 10 (net10.0-windows)
 - Serveur : C# ASP.NET Core Web API
 - Temps réel : ASP.NET Core SignalR
+- Appels audio 1:1 : WebRTC dans un contrôle WebView2 embarqué (micro uniquement, aucun média stocké)
 - ORM : Entity Framework Core
 - Base (actuelle) : SQLite, fichier détenu exclusivement par le serveur
-- Préparation migration : PostgreSQL (provider Npgsql référencé, bascule via `DatabaseProvider` ; migrations PostgreSQL à générer lors de la migration)
+- Déploiement PostgreSQL : fourni via Docker Compose (`DatabaseProvider=PostgreSQL`, provider Npgsql, schéma de référence `InitialPostgresSchema`)
 - IDE : Visual Studio 2026 (charges .NET desktop + ASP.NET/web)
 - Dépôt : Git/GitHub
 
@@ -22,6 +23,7 @@ Frontend (dans OrgChat.Client) :
 dotnet add package Microsoft.AspNetCore.SignalR.Client
 dotnet add package Microsoft.Extensions.Hosting
 dotnet add package Microsoft.Extensions.Http
+dotnet add package Microsoft.Web.WebView2
 # Optionnel :
 dotnet add package CommunityToolkit.Mvvm
 
@@ -52,7 +54,7 @@ OUTILS À INSTALLER
 
 IMPORTANT SQLITE / PRÉPARATION POSTGRESQL
 SQLite (actuel) est une base embarquée, pas un serveur. Ne placez pas OrgChat.db sur un dossier partagé pour que les postes clients l'ouvrent directement. Le backend doit être le seul à accéder au fichier. Les clients passent par l'API et SignalR. 
-Le projet est préparé pour une migration future vers PostgreSQL (package Npgsql inclus, `DatabaseProvider`, chaîne `ConnectionStrings:PostgreSQL`, script `backend/scripts/backup-database-postgresql.ps1`) afin de mieux supporter les accès concurrents et les déploiements distribués ; la bascule réelle nécessite des migrations EF Core PostgreSQL et, si besoin, une migration des données.
+Le déploiement Docker fournit PostgreSQL (package Npgsql inclus, `DatabaseProvider`, chaîne `ConnectionStrings:PostgreSQL`, script `backend/scripts/backup-database-postgresql.ps1`) afin de mieux supporter les accès concurrents et les déploiements distribués. La migration `InitialPostgresSchema` décrit le schéma de référence ; le conteneur initialise une base vide via `EnsureCreatedAsync()`. Aucun secret n'est documenté : les valeurs sont définies localement dans `.env` (voir `.env.example`).
 
 COMMANDES DE CONTRÔLE
 dotnet --info

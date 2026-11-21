@@ -2,7 +2,7 @@
 
 Le backend OrgChat utilise EF Core Code-First avec **SQLite** comme base active par défaut. Le fichier de base de données reste sur le serveur ; les clients ne l'ouvrent pas directement.
 
-> **Préparation PostgreSQL** : le projet est préparé pour une migration future vers PostgreSQL (`DatabaseProvider=PostgreSQL`, package `Npgsql.EntityFrameworkCore.PostgreSQL`, chaîne `ConnectionStrings:PostgreSQL`, script `backend/scripts/backup-database-postgresql.ps1`). Les migrations EF Core actuelles ciblent SQLite ; une bascule réelle nécessite de générer/appliquer des migrations PostgreSQL et, si besoin, de migrer les données.
+> **PostgreSQL** : le déploiement Docker utilise PostgreSQL (`DatabaseProvider=PostgreSQL`, package `Npgsql.EntityFrameworkCore.PostgreSQL`, chaîne `ConnectionStrings:PostgreSQL`, script `backend/scripts/backup-database-postgresql.ps1`). La migration `InitialPostgresSchema` décrit le schéma de référence ; en local, SQLite est appliqué via `MigrateAsync()`, tandis que le conteneur initialise une base PostgreSQL vide via `EnsureCreatedAsync()`.
 
 ## MCD
 
@@ -69,11 +69,11 @@ en UTC par le backend.
 
 ## Migration et mise à jour du schéma
 
-La migration `20261105000000_InitialCreate` crée déjà les tables `Users`,
-`Conversations`, `ConversationParticipants` et `Messages`, avec leurs clés,
-contraintes et index. Elle crée également les tables complémentaires présentes
-dans le modèle EF Core. Il ne faut donc pas créer une seconde migration pour
-ces tables.
+La migration `20261115174159_InitialPostgresSchema` décrit le schéma de référence :
+tables `Users`, `Conversations`, `ConversationParticipants`, `Messages` et tables
+complémentaires du modèle EF Core, avec leurs clés, contraintes et index. En mode
+SQLite, elle est appliquée au démarrage via `MigrateAsync()` ; il ne faut donc pas
+créer une seconde migration pour ces tables.
 
 Depuis `backend`, après installation du SDK .NET 10 et de l'outil `dotnet-ef` :
 
@@ -81,7 +81,7 @@ Depuis `backend`, après installation du SDK .NET 10 et de l'outil `dotnet-ef` :
 dotnet ef database update --project OrgChat.Infrastructure --startup-project OrgChat.Server
 ```
 
-L'API applique également les migrations au démarrage hors environnement de test.
+L'API applique la migration au démarrage en mode SQLite (`MigrateAsync()`) hors environnement de test. En mode PostgreSQL (Docker), une base vide est initialisée via `EnsureCreatedAsync()`. Les tables ajoutées ensuite, dont `Calls` (appels audio, métadonnées uniquement), sont documentées dans `DOCUMENTATION_TECHNIQUE.md`. Aucun secret n'est requis ni stocké dans ce document.
 
 ## Jeux de données de test et vérifications
 
